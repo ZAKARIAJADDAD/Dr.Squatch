@@ -1,0 +1,345 @@
+(
+  $fulfillment := itemFulfillments[0];
+  $txnSet := $defaultValues.message.transactionSets[0];
+
+  $cleanText := function($text) {
+    $text ? $trim($replace($replace($text, /\r/, " "), /\n/, " ")) : $text
+  };
+
+  $toGTIN14 := function($upc) {
+    $upc ? "00" & $upc : ""
+  };
+
+  /* Reformat M/D/YYYY → YYYYMMDD */
+  $formatDate := function($d) {
+    $d ? (
+      $parts := $split($d, "/");
+      $month := $string($number($parts[0]));
+      $day   := $string($number($parts[1]));
+      $year  := $parts[2];
+      $year &
+      ($length($month) = 1 ? "0" & $month : $month) &
+      ($length($day)   = 1 ? "0" & $day   : $day)
+    ) : "20260305"
+  };
+
+  $trackingNumber := $fulfillment.trackingnumberlist ? $fulfillment.trackingnumberlist : "";
+
+  $shipDate := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "S"][0].dateTimeReference[dateTimeQualifier = "011"][0].date
+    ? $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "S"][0].dateTimeReference[dateTimeQualifier = "011"][0].date
+    : "20260305";
+
+  $requestedDeliveryDate := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "O"][0].dateTimeReference[dateTimeQualifier = "002"][0].date
+    ? $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "O"][0].dateTimeReference[dateTimeQualifier = "002"][0].date
+    : "20260223";
+
+  $allTrackingNumbers := $trackingNumber ? $split($trackingNumber, ",") : [];
+  $firstTrackingNumber := $count($allTrackingNumbers) > 0 ? $trim($allTrackingNumbers[0]) : "";
+
+  $packHLs := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "P"];
+  $itemHLs := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "I"];
+  $shipmentHL := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "S"][0];
+  $orderHL := $txnSet.HL_loop[hierarchicalLevel[0].hierarchicalLevelCode = "O"][0];
+  $totalCartons := $count($packHLs);
+
+  $itemLines := $fulfillment.lines[fulfillable = "T"][custcol_sps_qtypacked = 1];
+
+  /* Pack date from fulfillment trandate, reformatted */
+  $packDate := $formatDate($fulfillment.trandate);
+
+  $newHLLoop := (
+
+    $sHL := {
+      "hierarchicalLevel": [{
+        "hierarchicalIDNumber": "1",
+        "hierarchicalLevelCode": "S"
+      }],
+      "carrierDetailsQuantityAndWeight": [{
+        "packagingCode": "CTN",
+        "ladingQuantity": $string($totalCartons)
+      }],
+      "carrierDetailsRoutingSequenceTransitTime": $shipmentHL.carrierDetailsRoutingSequenceTransitTime,
+      "FOBRelatedInstructions": $shipmentHL.FOBRelatedInstructions,
+      "referenceInformation": (
+        $trackingNumber ? [{
+          "referenceIdentificationQualifier": "BM",
+          "referenceIdentification": $trackingNumber
+        }] : []
+      ),
+      "dateTimeReference": [{
+        "dateTimeQualifier": "011",
+        "date": $shipDate
+      }],
+      "N1_loop": [
+        {
+          "partyIdentification": [{
+            "entityIdentifierCode": "SF",
+            "name": $cleanText($shipmentHL.N1_loop[0].partyIdentification[0].name),
+            "identificationCodeQualifier": "9",
+            "identificationCode": $shipmentHL.N1_loop[0].partyIdentification[0].identificationCode
+          }],
+          "partyLocation": [{
+            "addressInformation": $cleanText($shipmentHL.N1_loop[0].partyLocation[0].addressInformation)
+          }],
+          "geographicLocation": $shipmentHL.N1_loop[0].geographicLocation,
+          "additionalNameInformation": [{
+            "name": $cleanText($shipmentHL.N1_loop[0].additionalNameInformation[0].name)
+          }]
+        },
+        {
+          "partyIdentification": [{
+            "entityIdentifierCode": "ST",
+            "name": $cleanText($shipmentHL.N1_loop[1].partyIdentification[0].name),
+            "identificationCodeQualifier": "9",
+            "identificationCode": $shipmentHL.N1_loop[1].partyIdentification[0].identificationCode
+          }],
+          "partyLocation": [{
+            "addressInformation": $cleanText($shipmentHL.N1_loop[1].partyLocation[0].addressInformation)
+          }],
+          "geographicLocation": $shipmentHL.N1_loop[1].geographicLocation,
+          "additionalNameInformation": [{
+            "name": $cleanText($shipmentHL.N1_loop[1].additionalNameInformation[0].name)
+          }]
+        },
+        {
+          "partyIdentification": [{
+            "entityIdentifierCode": "VN",
+            "name": "Test Vendor Name",
+            "identificationCodeQualifier": "9",
+            "identificationCode": "1234567898812"
+          }],
+          "partyLocation": [{
+            "addressInformation": "Vendor Address"
+          }],
+          "geographicLocation": [],
+          "additionalNameInformation": [{
+            "name": "Test Vendor Name"
+          }]
+        }
+      ]
+    };
+
+    $oHL := {
+      "hierarchicalLevel": [{
+        "hierarchicalIDNumber": "2",
+        "hierarchicalParentIDNumber": "1",
+        "hierarchicalLevelCode": "O"
+      }],
+      "purchaseOrderReference": [{
+        "purchaseOrderNumber": $orderHL.purchaseOrderReference[0].purchaseOrderNumber
+      }],
+      "carrierDetailsQuantityAndWeight": [{
+        "packagingCode": "CTN",
+        "ladingQuantity": $string($totalCartons)
+      }],
+      "referenceInformation": [],
+      "N1_loop": [],
+      "dateTimeReference": [
+        {
+          "dateTimeQualifier": "002",
+          "date": $requestedDeliveryDate
+        },
+        {
+          "dateTimeQualifier": "067",
+          "date": $requestedDeliveryDate
+        }
+      ]
+    };
+
+    $tHL := {
+      "hierarchicalLevel": [{
+        "hierarchicalIDNumber": "3",
+        "hierarchicalParentIDNumber": "2",
+        "hierarchicalLevelCode": "T"
+      }],
+      "carrierDetailsQuantityAndWeight": [{
+        "packagingCode": "CTN",
+        "ladingQuantity": $string($totalCartons)
+      }],
+      "marksAndNumbersInformation": (
+        $firstTrackingNumber ? [{
+          "marksAndNumbersQualifier": "GM",
+          "marksAndNumbers": $firstTrackingNumber
+        }] : []
+      )
+    };
+
+    $packPairs := $packHLs ~> $map(function($pack, $pIdx) {
+      (
+        $pHLNum := $string(4 + ($pIdx * 2));
+        $iHLNum := $string(5 + ($pIdx * 2));
+
+        $parentId := $pack.hierarchicalLevel[0].hierarchicalIDNumber;
+        $matchingItem := $itemHLs[hierarchicalLevel[0].hierarchicalParentIDNumber = $parentId][0];
+
+        $itemUPC := $matchingItem.itemIdentification[0].productServiceID;
+        $itemBP  := $matchingItem.itemIdentification[0].productServiceID1;
+        $itemVN  := $matchingItem.itemIdentification[0].productServiceID2;
+
+        $gtin14 := $toGTIN14($itemUPC);
+
+        $matchingLine := $itemLines[$pIdx];
+
+        $lotNumber := $matchingLine.custcol_lot_number
+          ? $string($matchingLine.custcol_lot_number)
+          : "000000";
+
+        $weightGrams := $matchingLine.custcol_item_weight_grams;
+        $bodyWeightLb := $fulfillment.custbody_total_weight_lb;
+        $weightLb := $weightGrams
+          ? $string($round($weightGrams / 453.592, 2))
+          : ($bodyWeightLb
+              ? $string($round($bodyWeightLb / $totalCartons, 2))
+              : "1");
+
+        /* Per-pack serial number from tracking list; fallback to tranid */
+        $serialNumber := $count($allTrackingNumbers) > $pIdx
+          ? $trim($allTrackingNumbers[$pIdx])
+          : $fulfillment.tranid;
+
+        /* Facility ID: pull from custbody_sps_billofladingnumber if present,
+           else custbody_orderful_bol_number, else hardcode obligatory placeholder */
+        $facilityId := $fulfillment.custbody_sps_billofladingnumber
+          ? $string($fulfillment.custbody_sps_billofladingnumber)
+          : ($fulfillment.custbody_orderful_bol_number
+              ? $string($fulfillment.custbody_orderful_bol_number)
+              : "UNKNOWN");
+
+        /* DTM*511 expiration */
+        $existingExpDTM := $pack.dateTimeReference[dateTimeQualifier = "511"];
+        $existingMfgDTM := $pack.dateTimeReference[dateTimeQualifier = "510"];
+        $expirationDate := $existingExpDTM
+          ? $existingExpDTM[0].date
+          : ($existingMfgDTM
+              ? $existingMfgDTM[0].date
+              : "20991231");
+
+        /* Pack (P) HL — segment order per guideline:
+           itemIdentification (LIN) → itemDetailShipment (SN1) → itemPhysicalDetails (PO4)
+           → referenceInformation (REF) → marksAndNumbersInformation (MAN) → dateTimeReference (DTM) */
+        $pHL := {
+          "hierarchicalLevel": [{
+            "hierarchicalIDNumber": $pHLNum,
+            "hierarchicalParentIDNumber": "3",
+            "hierarchicalLevelCode": "P"
+          }],
+          "itemIdentification": [{
+            "productServiceIDQualifier": "UA",
+            "productServiceID": $itemUPC,
+            "productServiceIDQualifier1": "IN",
+            "productServiceID1": $itemBP,
+            "productServiceIDQualifier2": "LT",
+            "productServiceID2": $lotNumber
+          }],
+          "itemDetailShipment": [{
+            "numberOfUnitsShipped": "1",
+            "unitOrBasisForMeasurementCode": "CA"
+          }],
+          "itemPhysicalDetails": [{
+            "weightQualifier": "N",
+            "grossWeightPerPack": $weightLb,
+            "unitOrBasisForMeasurementCode": "LB",
+            "unitOrBasisForMeasurementCode1": "LB"
+          }],
+          "referenceInformation": [
+            {
+              "referenceIdentificationQualifier": "1J",
+              "referenceIdentification": $facilityId
+            },
+            {
+              "referenceIdentificationQualifier": "SE",
+              "referenceIdentification": $serialNumber
+            }
+          ],
+          "marksAndNumbersInformation": [{
+            "marksAndNumbersQualifier": "UC",
+            "marksAndNumbers": $gtin14
+          }],
+          "productItemDescription": (
+            $type($matchingItem.productItemDescription) = "array"
+              ? $matchingItem.productItemDescription
+              : []
+          ),
+          "dateTimeReference": [
+            {
+              "dateTimeQualifier": "510",
+              "date": $packDate
+            },
+            {
+              "dateTimeQualifier": "511",
+              "date": $expirationDate
+            }
+          ]
+        };
+
+        /* Item (I) HL */
+        $iHL := {
+          "hierarchicalLevel": [{
+            "hierarchicalIDNumber": $iHLNum,
+            "hierarchicalParentIDNumber": $pHLNum,
+            "hierarchicalLevelCode": "I"
+          }],
+          "itemIdentification": [{
+            "productServiceIDQualifier": "UP",
+            "productServiceID": $itemUPC,
+            "productServiceIDQualifier1": "BP",
+            "productServiceID1": $itemBP,
+            "productServiceIDQualifier2": "VN",
+            "productServiceID2": $itemVN
+          }],
+          "itemDetailShipment": (
+            $type($matchingItem.itemDetailShipment) = "array"
+              ? $matchingItem.itemDetailShipment
+              : [{
+                  "numberOfUnitsShipped": "1",
+                  "unitOrBasisForMeasurementCode": "EA"
+                }]
+          ),
+          "itemPhysicalDetails": (
+            $type($matchingItem.itemPhysicalDetails) = "array"
+              ? $matchingItem.itemPhysicalDetails
+              : []
+          ),
+          "productItemDescription": (
+            $type($matchingItem.productItemDescription) = "array"
+              ? $matchingItem.productItemDescription
+              : []
+          ),
+          "purchaseOrderReference": (
+            $type($matchingItem.purchaseOrderReference) = "array"
+              ? $matchingItem.purchaseOrderReference
+              : []
+          )
+        };
+
+        [$pHL, $iHL]
+      )
+    });
+
+    $flatPackPairs := $packPairs ~> $reduce(function($acc, $pair) {
+      $append($acc, $pair)
+    }, []);
+
+    $append([$sHL, $oHL, $tHL], $flatPackPairs)
+  );
+
+  $totalHLs := $count($newHLLoop);
+
+  {
+    "sender": $defaultValues.sender,
+    "receiver": $defaultValues.receiver,
+    "type": $defaultValues.type,
+    "stream": $defaultValues.stream,
+    "message": {
+      "transactionSets": [{
+        "beginningSegmentForShipNotice": $txnSet.beginningSegmentForShipNotice,
+        "HL_loop": $newHLLoop,
+        "dateTimeReference": [],
+        "transactionTotals": [{
+          "numberOfLineItems": $string($totalHLs),
+          "hashTotal": $string($totalCartons)
+        }]
+      }]
+    }
+  }
+)
